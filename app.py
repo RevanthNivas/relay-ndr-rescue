@@ -125,8 +125,8 @@ def send(cid, text):
         return {"messages": replies}
 
 
-def seed():
-    cases = [
+def sample_cases():
+    return [
         ("Wakefit", "CUSTOMER_NOT_REACHABLE", "en"),
         ("boAt", "ADDRESS_ISSUE", "hinglish"),
         ("Plum", "COD_NOT_READY", "hi"),
@@ -136,7 +136,10 @@ def seed():
         ("boAt", "COD_NOT_READY", "en"),
         ("Plum", "CUSTOMER_NOT_REACHABLE", "en"),
     ]
-    for i, (brand, reason, lang) in reversed(list(enumerate(cases))):
+
+
+def seed():
+    for i, (brand, reason, lang) in reversed(list(enumerate(sample_cases()))):
         event = dict(
             awb=f"DLV{842301 + i}",
             ndr_id=f"DEMO{i}",
@@ -304,12 +307,53 @@ def message(cid: str, body: Message):
     return send(cid, body.text)
 
 
+refresh_lock = threading.Lock()
+
+
+@app.post("/api/desk/refresh", dependencies=[Depends(auth)])
+def refresh_tickets():
+    """Only an explicit desk click may add local examples. Never write to TMS."""
+    with refresh_lock, closing(connect()) as c:
+        if c.execute("SELECT 1 FROM chats WHERE tenant!='demo' LIMIT 1").fetchone():
+            return {"created": []}
+        count = c.execute("SELECT COUNT(*) FROM chats WHERE tenant='demo'").fetchone()[
+            0
+        ]
+        created = []
+        # Bound the sample pool. After that, the client rotates existing cases.
+        for index in range(min(3, 60 - count)):
+            cases = sample_cases()
+            brand, reason, lang = cases[(count + index) % len(cases)]
+            code = secrets.token_hex(5).upper()
+            event = dict(
+                awb="DEMO-" + code,
+                ndr_id="SAMPLE-" + code,
+                brand=brand,
+                reason_code=reason,
+                customer={"preferred_language": lang},
+                address={
+                    "city": ("Bengaluru", "Chennai", "Pune", "Mumbai")[
+                        (count + index) % 4
+                    ]
+                },
+            )
+            created.append(begin(Demo(), event)["id"])
+        return {"created": created}
+
+
 @app.get("/api/desk", dependencies=[Depends(auth)])
 def desk():
     with closing(connect()) as c:
-        rows = c.execute("""SELECT id,awb,json_extract(body,'$.brand','$.reason','$.lang','$.state','$.outcome',
+        # Hide the sample pool as soon as sandbox shipments are available.
+        samples = not c.execute(
+            "SELECT 1 FROM chats WHERE tenant!='demo' LIMIT 1"
+        ).fetchone()
+        rows = c.execute(
+            """SELECT id,awb,json_extract(body,'$.brand','$.reason','$.lang','$.state','$.outcome',
                     '$.created','$.closed','$.replied','$.updated','$.pending.action','$.attempted','$.contacted')
-                    FROM chats ORDER BY edited DESC""").fetchall()
+                    FROM chats WHERE (tenant='demo')=? ORDER BY edited DESC""",
+            (samples,),
+        ).fetchall()
     fields = [
         "brand",
         "reason",
@@ -339,7 +383,11 @@ def desk():
     within = sum(d <= 1800 for d in delays)
     return dict(
         items=items,
-        mode=poll_status,
+        mode={
+            **poll_status,
+            "samples": samples,
+            "can_sample": samples and len(items) < 60,
+        },
         metrics=dict(
             contacted=contacted,
             measured=len(delays),
@@ -348,7 +396,7 @@ def desk():
             rescued=rescued,
             percent=round(100 * rescued / max(1, contacted), 1),
             median=statistics.median(times) if times else None,
-            cost=round(COST / rescued, 2) if COST and rescued else None,
+            cost=round(COST / rescued, 2) if COST and rescued and not samples else None,
         ),
     )
 

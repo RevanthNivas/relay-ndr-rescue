@@ -38,12 +38,18 @@ function metrics(m){
   '<div class="metric '+(i===2?'best':'')+'"><b>'+label+'</b><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[i]+'"/></svg><strong>'+val+'</strong><span>'+caption+'</span></div>').join('');
   $('cost').textContent=m.cost?'₹'+m.cost+' per recovery action':'';
 }
-function list(){
+let promoted=[], queuedRefresh=false, samples=false;
+function matches(rows){
   const q=$('search').value.toLowerCase().trim(),f=$('filter').value;
-  const visible=items.filter(s=>(!f||s.state===f)&&[s.awb,s.brand,reasons[s.reason],langs[s.lang]].join(' ').toLowerCase().includes(q));
+  return rows.filter(s=>(!f||s.state===f)&&[s.awb,s.brand,reasons[s.reason],langs[s.lang]].join(' ').toLowerCase().includes(q));
+}
+function list(){
+  const byId=new Map(items.map(s=>[s.id,s]));
+  const top=promoted.map(id=>byId.get(id)).filter(Boolean);
+  const visible=matches([...top,...items.filter(s=>!promoted.includes(s.id))]);
   if(!visible.some(s=>s.id===cid))cid=visible[0]?.id||'';
   $('count').textContent=visible.length;
-  $('cases').innerHTML=visible.map(s=>'<button data-id="'+esc(s.id)+'" class="case '+(s.id===cid?'active':'')+'"><div class="row"><strong>'+esc(s.brand)+'</strong>'+tag(s)+'</div><p>'+esc(reasons[s.reason]||s.reason)+'</p><div class="row meta"><span>'+esc(s.awb)+' &nbsp; · &nbsp; '+esc(langs[s.lang])+'</span>'+clock(s.updated)+'</div></button>').join('')||'<div class="empty">No matching shipments</div>';
+  $('cases').innerHTML=visible.map(s=>'<button data-id="'+esc(s.id)+'" class="case '+(s.id===cid?'active':'')+'"><div class="row"><strong>'+esc(s.brand)+(samples?' · Demo':'')+'</strong>'+tag(s)+'</div><p>'+esc(reasons[s.reason]||s.reason)+'</p><div class="row meta"><span>'+esc(s.awb)+' &nbsp; · &nbsp; '+esc(langs[s.lang])+'</span>'+clock(s.updated)+'</div></button>').join('')||'<div class="empty">No matching shipments</div>';
   $('tabs').hidden=!cid;
   if(!cid){
     $('actions').dataset.last='';
@@ -84,8 +90,30 @@ async function detail(){
   }else html=esc(results[s.outcome]||s.outcome)+(s.retry?' · TMS sync pending':'');
   if(a.dataset.last!==cid+html){a.innerHTML=html;a.dataset.last=cid+html;}
 }
-async function refresh(){
-  if(polling)return;
+// Preserve the current selection and order during automatic polling.
+function showNextBatch(previous,created){
+  const visible=matches(items);
+  const before=new Set(previous);
+  const front=new Set([...$('cases').querySelectorAll('.case')].slice(0,3).map(b=>b.dataset.id));
+  const current=visible.findIndex(s=>s.id===cid);
+  const rotated=visible.slice(current+1).concat(visible.slice(0,current+1));
+  const fresh=visible.filter(s=>!before.has(s.id));
+  const different=rotated.filter(s=>!front.has(s.id)&&s.id!==cid);
+  const candidates=[...fresh,...different,...rotated.filter(s=>s.id!==cid),...visible];
+  promoted=[...new Set(candidates.map(s=>s.id))].slice(0,3);
+  cid=promoted[0]||'';
+  $('cases').scrollTop=0;
+  const label=created.length&&fresh.length ? fresh.length+' new demo tickets' :
+    fresh.length ? fresh.length+' new matches' :
+    visible.length>1 ? 'Showing next tickets' : visible.length?'One matching ticket':'No matching tickets';
+  const button=$('refresh');
+  button.textContent=label;
+  clearTimeout(button.resetTimer);
+  button.resetTimer=setTimeout(()=>button.textContent='↻  Refresh',2200);
+}
+async function refresh(manual=false){
+  if(polling){if(manual===true)queuedRefresh=true;return;}
+  if(manual)$('refresh').disabled=true;
   polling=true;
   try{
     if(client){
@@ -98,19 +126,31 @@ async function refresh(){
       const suggestions=({en:['Yes','No','Talk to a human','STOP'],hi:['हाँ','नहीं','प्रतिनिधि','STOP'],ta:['ஆம்','இல்லை','மனித உதவி','STOP'],hinglish:['Haan','Nahi','Agent','STOP']})[s.lang];
       $('chips').innerHTML=suggestions.map(x=>'<button class="light">'+x+'</button>').join('');
     }else{
-      const data=await api('desk');items=data.items;
+      const previous=items.map(s=>s.id);
+      let data=await api('desk'), created=[];
+      if(manual && data.mode.can_sample && !$('search').value.trim() && ['','active'].includes($('filter').value)){
+        ({created}=await api('desk/refresh',{}));
+        data=await api('desk');
+      }
+      samples=!!data.mode.samples;
+      items=data.items;
+      if(manual)showNextBatch(previous,created);
       $('signin').hidden=true;$('desk').hidden=false;
-      $('sync').textContent=data.mode.status==='Demo'?'Demo workspace':data.mode.status;
+      $('sync').textContent=samples?(data.mode.status==='Demo'?'Demo workspace':'Demo tickets · '+(data.mode.status==='Waiting'?'No TMS key':data.mode.status)):data.mode.status;
       list();metrics(data.metrics);await detail();
     }
-  }catch(e){error(e.message)}finally{polling=false}
+  }catch(e){error(e.message)}finally{
+    polling=false;
+    if(manual)$('refresh').disabled=false;
+    if(queuedRefresh){queuedRefresh=false;refresh(true)}
+  }
 }
 function choose(val){
   cid=val;list();detail().catch(e=>error(e.message));
 }
 $('cases').onclick=e=>{const b=e.target.closest('[data-id]');if(b){choose(b.dataset.id);if(innerWidth<800)$('info').scrollIntoView({behavior:'smooth'})}};
 $('filter').onchange=$('search').oninput=()=>choose(cid);
-$('refresh').onclick=refresh;
+$('refresh').onclick=()=>refresh(true);
 $('talk').onclick=$('timeline').onclick=e=>{
   timeline=e.target.id==='timeline';
   $('talk').classList.toggle('selected',!timeline);$('timeline').classList.toggle('selected',timeline);
