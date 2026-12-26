@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Relay · Delivery desk</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header><div class="wrap top">
+<div class="logo"><svg width="32" height="32" viewBox="0 0 36 36" fill="none"><rect width="36" height="36" rx="10" fill="#bcf581"/><path d="M7 10h9l7 8-7 8H7l7-8zM20 10h5l7 8-7 8h-5l7-8z" fill="#143936"/></svg> Relay</div>
+<div class="vline"></div><span class="dept">Delivery operations</span>
+<span class="spacer"></span><span id="sync">Connecting</span><span class="avatar">OP</span>
+</div></header>
+<main class="wrap" id="desk" hidden>
+<div class="title"><div><div class="eyebrow">NON-DELIVERY REPORTS</div><h1>Recovery desk</h1></div>
+<button id="refresh" class="light">↻ &nbsp; Refresh</button></div>
+<div id="metrics"></div>
+<section class="board">
+<aside>
+<div class="tools">
+<div class="row"><h2>Shipments <small id="count"></small></h2><select aria-label="Filter status" id="filter">
+<option value="">All statuses</option><option value="active">Active</option><option value="human">Needs desk</option><option value="resolved">Resolved</option><option value="closed">Closed</option><option value="blocked">Opted out</option></select></div>
+<input id="search" placeholder="Search AWB, brand, reason or language" aria-label="Find shipments">
+</div>
+<div id="cases"></div>
+</aside>
+<article>
+<div id="info"></div>
+<div id="tabs" class="row"><button id="talk" class="tab selected">Conversation</button><button id="timeline" class="tab">Timeline</button><span class="spacer"></span><a id="customer" target="_blank" rel="noreferrer">Open customer chat ↗</a></div>
+<div id="stream" aria-live="polite"></div>
+<div id="actions"></div>
+</article>
+</section>
+<footer>Relay &nbsp; / &nbsp; Dellivery pilot &nbsp; · &nbsp; All times in IST <span id="cost"></span></footer>
+</main>
+<form id="signin" hidden><h2>Sign in to the desk</h2><p>Enter the private operations token.</p><input id="token" required type="password" autocomplete="current-password"><button>Sign in</button></form>
+<main id="mobile" hidden>
+<div class="chathead"><span class="icon">D</span><div><strong>Dellivery</strong><div id="sub"></div></div></div>
+<div id="thread"></div>
+<div id="chips"></div>
+<form id="composer"><input id="text" placeholder="Type a message" required autocomplete="off" maxlength="1500" aria-label="Message"><button>Send ➤</button></form>
+</main>
+<div id="error" role="alert" hidden></div>
+</body></html>
